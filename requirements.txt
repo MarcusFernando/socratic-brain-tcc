@@ -13,6 +13,8 @@ openai>=1.30.0                # client OpenAI/Compatible API
 # google-generativeai>=0.7.0  # descomente se usar Gemini
 
 # === Document Processing ===
+python-frontmatter>=1.1.0     # extração de YAML frontmatter em Markdown
+pyyaml>=6.0.1                 # parsing YAML seguro (safe_load)
 pypdf>=4.2.0                  # leitura de PDFs
 python-docx>=1.1.0            # leitura de .docx
 markdown>=3.6                 # parsing Markdown (Obsidian)
