@@ -1,0 +1,36 @@
+# === RAG Core ===
+langchain>=0.2.0
+langchain-community>=0.2.0
+langchain-openai>=0.1.0       # ou langchain-google-genai para Gemini
+
+# === Vector Store ===
+chromadb>=0.5.0               # banco vetorial local
+faiss-cpu>=1.8.0              # alternativa FAISS
+
+# === Embeddings & LLM ===
+sentence-transformers>=3.0.0  # modelos de embedding locais
+openai>=1.30.0                # client OpenAI/Compatible API
+# google-generativeai>=0.7.0  # descomente se usar Gemini
+
+# === Document Processing ===
+pypdf>=4.2.0                  # leitura de PDFs
+python-docx>=1.1.0            # leitura de .docx
+markdown>=3.6                 # parsing Markdown (Obsidian)
+unstructured>=0.14.0          # extração genérica de documentos
+
+# === API & Interface ===
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+streamlit>=1.35.0             # UI de prototipagem
+
+# === Utilidades ===
+pydantic>=2.7.0
+python-dotenv>=1.0.0
+loguru>=0.7.0
+tqdm>=4.66.0
+
+# === Dev & Test ===
+pytest>=8.2.0
+pytest-asyncio>=0.23.0
+jupyter>=1.0.0
+ipykernel>=6.29.0

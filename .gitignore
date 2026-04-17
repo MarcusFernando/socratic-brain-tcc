@@ -1,0 +1,39 @@
+# Ambiente Python
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.env
+.env.*
+
+# Dados sensíveis / grandes
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# Obsidian
+.obsidian/workspace
+.obsidian/cache
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Modelos / embeddings grandes
+*.bin
+*.pt
+*.onnx
+*.pkl
+chroma_db/
