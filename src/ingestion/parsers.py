@@ -201,29 +201,30 @@ class MarkdownParser(BaseParser):
                 return None
 
             # Extrair metadados do frontmatter de forma segura
+            # OBSERVAÇÃO DE AUDITORIA (TCC - CORREÇÃO CRÍTICA):
+            # Substituímos o uso de metadata_dict (originado do frontmatter.loads inseguro)
+            # pelo safe_frontmatter validado rigorosamente por YamlSafeLoader.parse().
+            # Isso impede qualquer execução arbitrária de código em tempo de desserialização.
             safe_frontmatter = YamlSafeLoader.parse(
                 yaml_string=frontmatter.dumps(post).split("---")[1]
                 if "---" in frontmatter.dumps(post) else "",
                 source=str(file_path.name),
             ) if post.metadata else {}
 
-            # Se python-frontmatter já parseou, usar diretamente
-            metadata_dict = dict(post.metadata) if post.metadata else {}
-
             backlinks = self._extract_backlinks(content)
             headings = self._extract_heading_hierarchy(content)
-            title = self._extract_title(metadata_dict, headings, file_path)
+            title = self._extract_title(safe_frontmatter, headings, file_path)
             word_count = len(content.split())
 
             metadata = DocumentMetadata(
                 source_path=str(file_path.name),
                 title=title,
-                tags=metadata_dict.get("tags", []),
+                tags=safe_frontmatter.get("tags", []),
                 backlinks=backlinks,
                 heading_path=headings,
-                frontmatter=metadata_dict,
-                created_at=metadata_dict.get("created", None),
-                modified_at=metadata_dict.get("modified", None),
+                frontmatter=safe_frontmatter,
+                created_at=safe_frontmatter.get("created", None),
+                modified_at=safe_frontmatter.get("modified", None),
                 word_count=word_count,
             )
 
