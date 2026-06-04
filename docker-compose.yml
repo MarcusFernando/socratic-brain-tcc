@@ -1,0 +1,36 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: socratic_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - .env
+    networks:
+      - socratic-network
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    container_name: socratic_frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - BACKEND_URL=http://api:8000
+    networks:
+      - socratic-network
+    depends_on:
+      - api
+    restart: unless-stopped
+
+networks:
+  socratic-network:
+    driver: bridge

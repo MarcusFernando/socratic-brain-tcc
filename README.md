@@ -14,37 +14,67 @@ O assistente utiliza o método socrático (perguntas guiadas, contra-exemplos, r
 socratic-assistant/
 ├── src/
 │   ├── __init__.py
-│   └── ingestion/                # Camada 1: Ingestão de documentos
-│       ├── __init__.py            # Exports públicos do módulo
-│       ├── models.py              # Document, DocumentMetadata (Pydantic)
-│       ├── parsers.py             # BaseParser (ABC), MarkdownParser
-│       ├── security.py            # PathValidator, YamlSafeLoader (OWASP)
-│       └── pipeline.py            # IngestionPipeline (orquestrador)
+│   ├── ingestion/                # Camada 1: Ingestão de documentos
+│   │   ├── models.py             # Document, DocumentMetadata (Pydantic)
+│   │   ├── parsers.py            # BaseParser (ABC), MarkdownParser
+│   │   ├── security.py           # PathValidator, YamlSafeLoader (OWASP)
+│   │   └── pipeline.py           # IngestionPipeline (orquestrador)
+│   ├── indexing/                  # Camada 2: Chunking e Indexação Vetorial
+│   │   ├── models.py             # DocumentChunk (Pydantic)
+│   │   ├── chunker.py            # MarkdownChunker (heading-based)
+│   │   ├── vector_store.py       # ChromaVectorStore + Embedding Providers
+│   │   └── pipeline.py           # IndexingPipeline (orquestrador integrado)
+│   ├── socratic/                  # Camada 3: Motor Socrático (Inferência)
+│   │   ├── prompts.py            # System/User templates (KV Cache otimizado)
+│   │   └── brain.py              # SocraticBrain (orquestra LLM + RAG)
+│   ├── api/                       # Camada 4: API REST
+│   │   └── main.py               # FastAPI — endpoint /query
+│   └── ui/                        # Camada 5: Interface de Usuário
+│       └── app.py                # Streamlit — chat + telemetria RAG
 ├── docs/
 │   ├── tcc/                       # Referência rápida dos capítulos
-│   └── diagramas/                 # Diagramas Mermaid autorais
-│       ├── 01-pipeline-etl.md     # Fluxograma do Pipeline ETL
-│       └── 02-assistente-socratico.md  # Diagrama de Sequência
+│   ├── diagramas/                 # Diagramas Mermaid autorais
+│   └── screenshots/               # Capturas de tela para documentação
 ├── data/
 │   ├── raw/                       # Vault Obsidian (notas .md de entrada)
-│   └── processed/                 # Chunks indexados e embeddings
-├── notebooks/                     # Experimentos e análises exploratórias
-├── .agent_kit/                    # Boas práticas de desenvolvimento
-├── venv/                          # Ambiente Python (não versionado)
+│   └── processed/                 # Chunks indexados e embeddings (ChromaDB)
+├── tests/                         # Suíte de testes unitários e integração
+├── Dockerfile.api                 # Container da API FastAPI
+├── Dockerfile.ui                  # Container da Interface Streamlit
+├── docker-compose.yml             # Orquestração de serviços
+├── .env.example                   # Template de variáveis de ambiente
 ├── requirements.txt
 ├── .gitignore
 └── README.md
 ```
 
-## Arquitetura — Princípios SOLID
+## Arquitetura em Camadas
+
+```
+┌─────────────┐    ┌──────────────────┐    ┌─────────────────┐    ┌──────────┐    ┌──────────┐
+│  Ingestão   │───▸│  Indexação        │───▸│  Inferência     │───▸│  API     │───▸│  UI      │
+│  (Markdown) │    │  (Chunk + Chroma) │    │  (SocraticBrain)│    │ (FastAPI)│    │(Streamlit│
+└─────────────┘    └──────────────────┘    └─────────────────┘    └──────────┘    └──────────┘
+```
+
+## Princípios SOLID
 
 | Princípio | Aplicação |
 |-----------|-----------|
-| **S** — Single Responsibility | `MarkdownParser` só parseia, `PathValidator` só valida caminhos |
+| **S** — Single Responsibility | `MarkdownParser` só parseia, `MarkdownChunker` só fatia, `SocraticBrain` só raciocina |
 | **O** — Open/Closed | Novos parsers (PDF, DOCX) herdam `BaseParser` sem alterar código existente |
 | **L** — Liskov Substitution | Qualquer parser filho substitui `BaseParser` no pipeline |
 | **I** — Interface Segregation | Interfaces enxutas: cada classe expõe apenas métodos necessários |
-| **D** — Dependency Inversion | `IngestionPipeline` depende de `BaseParser` (abstração), não de implementações |
+| **D** — Dependency Inversion | `ChromaVectorStore` recebe `EmbeddingFunction` abstrata (Strategy Pattern) |
+
+## Observabilidade e Engenharia de Prompt
+
+| Recurso | Implementação |
+|---------|---------------|
+| **Chain-of-Thought (CoT)** | Tag `<thinking>` força raciocínio investigativo antes da resposta |
+| **Telemetria RAG** | Sidebar exibe `heading_path`, `source_path` e distância vetorial |
+| **Prompt Caching (KV Cache)** | System prompt estático no topo, variáveis dinâmicas no final |
+| **Categorias Socráticas** | Clarificação, Evidência, Pressuposto, Implicação, Perspectiva, Meta-questão |
 
 ## Segurança — OWASP Top 10
 
@@ -55,35 +85,52 @@ socratic-assistant/
 | **A08** Unsafe Deserialization | Nenhum `pickle.loads()` ou `yaml.load()` inseguro |
 | **A10** Fail-Closed | Arquivos inválidos são logados e ignorados, pipeline continua |
 
-## Tecnologias Principais
+## Tecnologias
 
 | Camada         | Tecnologia                         |
 |----------------|-------------------------------------|
-| LLM            | Gemini / GPT-4o / LLaMA-3          |
-| Embeddings     | `sentence-transformers` / OpenAI    |
-| Vector Store   | ChromaDB / FAISS                    |
-| Orquestração   | LangChain                           |
-| PKM Source     | Obsidian (Markdown), PDF            |
-| Interface      | Streamlit / FastAPI                 |
+| LLM            | Gemini 2.5 Flash (primário)         |
+| Embeddings     | `gemini-embedding-001` (primário) / `all-MiniLM-L6-v2` (fallback local) |
+| Vector Store   | ChromaDB (persistente)              |
+| PKM Source     | Obsidian (Markdown com frontmatter YAML) |
+| API            | FastAPI                             |
+| Interface      | Streamlit (chat + telemetria)       |
 | Validação      | Pydantic v2                         |
 | Logging        | Loguru                              |
-| Segurança      | PathValidator + YamlSafeLoader      |
+| Conteinerização| Docker + Docker Compose             |
 
 ## Setup Rápido
 
 ```powershell
-# Ativar ambiente
-.\venv\Scripts\Activate.ps1
+# 1. Criar e configurar ambiente
+python -m venv .venv
 
-# Instalar dependências
-pip install -r requirements.txt
+# 2. Instalar dependências
+.\.venv\Scripts\pip.exe install -r requirements.txt
 
-# Copiar notas .md do Obsidian para o vault de teste
-# (copie de um vault existente ou crie notas manualmente)
+# 3. Configurar variáveis de ambiente
+Copy-Item .env.example .env
+# Edite o .env com sua GEMINI_API_KEY
+
+# 4. Copiar notas .md do Obsidian para o vault
 Copy-Item "C:\caminho\do\seu\vault\*.md" -Destination "data\raw\" -Recurse
 
-# Testar o pipeline de ingestão
-py -m src.ingestion.pipeline
+# 5. Indexar as notas no banco vetorial
+.\.venv\Scripts\python.exe -m src.indexing.pipeline
+
+# 6. Iniciar a API
+.\.venv\Scripts\python.exe -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+
+# 7. Iniciar a Interface (em outro terminal)
+.\.venv\Scripts\python.exe -m streamlit run src/ui/app.py
+```
+
+### Setup com Docker (alternativo)
+
+```bash
+docker compose up --build
+# API: http://localhost:8000
+# UI:  http://localhost:8501
 ```
 
 ## Status
@@ -94,31 +141,15 @@ py -m src.ingestion.pipeline
   - [x] Parser Markdown com extração de backlinks e heading hierarchy
   - [x] Validação de segurança (PathValidator, YamlSafeLoader)
   - [x] Pipeline orquestrador com relatório
-  - [x] Dados de teste (3 notas: RAG, GraphRAG, Método Socrático)
-- [ ] Hierarchical Chunking (Small-to-Big Window)
-- [ ] Embedding e indexação em ChromaDB
-- [ ] Motor socrático (prompt templates)
-- [ ] API FastAPI
-- [ ] Avaliação experimental (Ragas metrics)
-- [ ] Interface Streamlit
-
-## Git — Sincronizar com GitHub
-
-```powershell
-# 1. Vincular repositório remoto (uma vez)
-git remote add origin https://github.com/Marcusfernando/socratic-assistant.git
-git branch -M main
-
-# 2. Push inicial
-git push -u origin main
-
-# 3. Após cada sessão de trabalho
-git add .
-git commit -m "feat: descrição da mudança"
-git push
-```
+- [x] Hierarchical Chunking (heading-based)
+- [x] Embedding e indexação em ChromaDB (Gemini + fallback local)
+- [x] Motor socrático (SocraticBrain + prompts CoT)
+- [x] API FastAPI (endpoint /query + healthcheck)
+- [x] Interface Streamlit (chat + telemetria RAG + expansor CoT)
+- [x] Conteinerização Docker (Dockerfile.api + Dockerfile.ui + docker-compose.yml)
+- [ ] Avaliação experimental (RAGAS metrics)
+- [ ] Testes E2E da interface
 
 ## Autor
 
-**Marcusfernando** — TCC  
-Orientador: _a definir_
+**Marcusfernando** — TCC
