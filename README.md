@@ -89,7 +89,7 @@ socratic-assistant/
 
 | Camada         | Tecnologia                         |
 |----------------|-------------------------------------|
-| LLM            | Gemini 2.5 Flash (primário)         |
+| LLM            | Groq (`llama-3.3-70b-versatile`) (primário) / Gemini 2.5 Flash (fallback) |
 | Embeddings     | `gemini-embedding-001` (primário) / `all-MiniLM-L6-v2` (fallback local) |
 | Vector Store   | ChromaDB (persistente)              |
 | PKM Source     | Obsidian (Markdown com frontmatter YAML) |
@@ -147,7 +147,7 @@ docker compose up --build
 - [x] API FastAPI (endpoint /query + healthcheck)
 - [x] Interface Streamlit (chat + telemetria RAG + expansor CoT)
 - [x] Conteinerização Docker (Dockerfile.api + Dockerfile.ui + docker-compose.yml)
-- [ ] Avaliação experimental (RAGAS metrics)
+- [x] Avaliação experimental experimental piloto com Ragas (Faithfulness: 1.0, Context Precision: 0.96, Answer Relevancy: 0.98)
 - [ ] Testes E2E da interface
 
 ## Autor
