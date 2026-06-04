@@ -37,8 +37,8 @@ class SocraticBrain:
     def __init__(
         self,
         vector_store: ChromaVectorStore,
-        provider: str = "gemini",
-        model: str = "gemini-1.5-flash",
+        provider: str = "groq",
+        model: str = "llama-3.3-70b-versatile",
         temperature: float = 0.3,
         top_k: int = 3,
     ) -> None:
