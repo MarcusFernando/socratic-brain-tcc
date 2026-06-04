@@ -61,7 +61,7 @@ class GeminiEmbeddingFunction(chromadb.EmbeddingFunction):
 
     def __init__(
         self,
-        model_name: str = "models/text-embedding-004",
+        model_name: str = "models/gemini-embedding-001",
         api_key: str | None = None
     ) -> None:
         self.model_name = model_name
@@ -73,7 +73,7 @@ class GeminiEmbeddingFunction(chromadb.EmbeddingFunction):
             genai.configure(api_key=self.api_key)
             self._configured = True
             logger.info(
-                "GeminiEmbeddingFunction configurada com API Key externa | modelo='{}'",
+                "GeminiEmbeddingFunction configurada | modelo='{}'",
                 self.model_name
             )
 

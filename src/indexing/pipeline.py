@@ -97,6 +97,10 @@ class IndexingPipeline:
 # PONTO DE ENTRADA — Execução de Carga e Busca Vetorial
 # ============================================================
 if __name__ == "__main__":
+    # Carrega variáveis de ambiente (.env) para usar o mesmo provedor de embeddings da API
+    from dotenv import load_dotenv
+    load_dotenv()
+
     # Fix encoding do console Windows (cp1252 → UTF-8)
     sys.stdout.reconfigure(encoding="utf-8")
 

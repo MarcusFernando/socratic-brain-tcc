@@ -10,7 +10,7 @@ faiss-cpu>=1.8.0              # alternativa FAISS
 # === Embeddings & LLM ===
 sentence-transformers>=3.0.0  # modelos de embedding locais
 openai>=1.30.0                # client OpenAI/Compatible API
-# google-generativeai>=0.7.0  # descomente se usar Gemini
+google-generativeai>=0.7.0     # API Gemini (embeddings + inferência)
 
 # === Document Processing ===
 python-frontmatter>=1.1.0     # extração de YAML frontmatter em Markdown
