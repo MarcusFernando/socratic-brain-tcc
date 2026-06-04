@@ -102,24 +102,6 @@ class GeminiEmbeddingFunction(chromadb.EmbeddingFunction):
 
 
 def get_default_embedding_function() -> chromadb.EmbeddingFunction:
-    """
-    Fábrica inteligente de Embedding Functions com comportamento de Fallback.
-    
-    Se GEMINI_API_KEY estiver configurada -> Usa Gemini.
-    Caso ocorra qualquer erro ou a chave não exista -> Usa SentenceTransformers local (Plano B).
-    """
-    gemini_key = os.environ.get("GEMINI_API_KEY")
-    if gemini_key:
-        try:
-            return GeminiEmbeddingFunction(api_key=gemini_key)
-        except Exception as err:
-            logger.warning(
-                "Falha ao carregar o provedor Gemini: {}."
-                "Ativando fallback local.",
-                str(err)
-            )
-
-    logger.info("Ativando modelo local SentenceTransformers (all-MiniLM-L6-v2).")
     return LocalEmbeddingFunction()
 
 
@@ -143,10 +125,10 @@ class ChromaVectorStore:
         # Se não fornecido, obtém o provedor padrão (com lógica de fallback)
         self._embedding_function = embedding_function or get_default_embedding_function()
 
-        # Cria ou recupera a coleção vetorial
+        # Cria ou recupera a coleção
         self._collection = self._client.get_or_create_collection(
-            name=collection_name,
-            embedding_function=self._embedding_function,
+            name="socratic_knowledge_local",
+            embedding_function=self._embedding_function
         )
 
         logger.info(

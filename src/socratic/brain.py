@@ -143,7 +143,12 @@ class SocraticBrain:
                 user_prompt,
                 generation_config={"temperature": self.temperature}
             )
-            return response.text
+            try:
+                return response.text
+            except ValueError:
+                if response.candidates and response.candidates[0].content.parts:
+                    return response.candidates[0].content.parts[0].text
+                return "<response>Erro na geração do Gemini.</response>"
 
         elif provider in ("groq", "openai", "ollama"):
             from openai import OpenAI
