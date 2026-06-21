@@ -20,6 +20,7 @@ OBSERVAÇÃO DE AUDITORIA (TCC):
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import chromadb
 from loguru import logger
@@ -170,6 +171,11 @@ class ChromaVectorStore:
             embedding_function=self._embedding_function
         )
 
+        # Cache do índice léxico BM25 (construído sob demanda na 1ª busca híbrida).
+        self._bm25 = None
+        self._bm25_child_ids: list[str] = []
+        self._bm25_child_info: dict[str, tuple[str, dict]] = {}
+
         logger.info(
             "ChromaVectorStore pronto | persist_dir='{}' | "
             "coleção='{}' | embeddings={}",
@@ -207,6 +213,8 @@ class ChromaVectorStore:
             documents=documents,
             metadatas=metadatas,
         )
+        # Invalida o índice BM25 — será reconstruído na próxima busca.
+        self._bm25 = None
         logger.info("✅ Indexação concluída com sucesso no ChromaDB.")
 
     def similarity_search(
@@ -215,25 +223,99 @@ class ChromaVectorStore:
         """
         Recupera os chunks mais relevantes para a consulta.
 
-        OBSERVAÇÃO DE AUDITORIA (TCC) — Estratégia Small-to-Big:
-            Quando `expand_to_parent=True` (padrão), a busca ocorre apenas sobre os
-            fragmentos pequenos (`chunk_type='child'`), maximizando a precisão; em
-            seguida, cada acerto é expandido para a janela ampla da sua seção-pai
+        OBSERVAÇÃO DE AUDITORIA (TCC) — Busca Híbrida + Small-to-Big:
+            Quando `expand_to_parent=True` (padrão), a recuperação combina duas
+            estratégias sobre os fragmentos pequenos (`chunk_type='child'`):
+            - busca densa (semântica) via embeddings no ChromaDB;
+            - busca léxica (esparsa) via BM25 sobre o texto dos fragmentos.
+            Os dois rankings são combinados por Reciprocal Rank Fusion (RRF), e
+            cada acerto é então expandido para a janela ampla da seção-pai
             (`chunk_type='parent'`), entregue ao LLM. Se a coleção não contiver
             chunks hierárquicos (ex.: modo clássico/testes), o método recai
             graciosamente para a busca semântica direta.
         """
         if expand_to_parent:
-            children = self._raw_query(
-                query,
-                n_results=max(top_k * 4, top_k),
-                where={"chunk_type": "child"},
-            )
+            children = self._hybrid_child_search(query, pool=max(top_k * 8, 20))
             if children:
                 return self._expand_to_parents(children, top_k)
 
         # Fallback: busca semântica direta (modo clássico ou sem chunks 'child').
         return self._raw_query(query, n_results=top_k)
+
+    @staticmethod
+    def _tokenize(text: str) -> list[str]:
+        """Tokenização léxica simples (minúsculas + termos alfanuméricos unicode)."""
+        return re.findall(r"\w+", text.lower(), flags=re.UNICODE)
+
+    def _ensure_bm25(self) -> None:
+        """Constrói (e cacheia) o índice BM25 sobre os fragmentos 'child'."""
+        if self._bm25 is not None:
+            return
+        from rank_bm25 import BM25Okapi
+
+        got = self._collection.get(where={"chunk_type": "child"})
+        ids = got.get("ids", []) or []
+        docs = got.get("documents", []) or []
+        metas = got.get("metadatas", []) or []
+
+        self._bm25_child_ids = ids
+        self._bm25_child_info = {
+            ids[i]: (docs[i], metas[i]) for i in range(len(ids))
+        }
+        corpus = [self._tokenize(d) for d in docs] or [[""]]
+        self._bm25 = BM25Okapi(corpus)
+
+    def _hybrid_child_search(self, query: str, pool: int) -> list[dict]:
+        """
+        Busca híbrida densa + léxica (BM25) sobre os fragmentos 'child',
+        fundindo os rankings por Reciprocal Rank Fusion (RRF).
+
+        Returns: lista de dicts de 'child' ordenada pelo escore fundido.
+        """
+        # 1. Ramo denso (semântico) — ChromaDB restrito aos 'child'.
+        dense = self._raw_query(
+            query, n_results=pool, where={"chunk_type": "child"}
+        )
+        if not dense:
+            return []  # sem chunks hierárquicos → deixa o chamador cair no clássico
+
+        # 2. Ramo léxico (BM25).
+        self._ensure_bm25()
+        bm25_ranked_ids: list[str] = []
+        if self._bm25_child_ids:
+            scores = self._bm25.get_scores(self._tokenize(query))
+            order = sorted(
+                range(len(self._bm25_child_ids)),
+                key=lambda i: scores[i],
+                reverse=True,
+            )[:pool]
+            bm25_ranked_ids = [self._bm25_child_ids[i] for i in order]
+
+        # 3. Fusão RRF: score(doc) = Σ 1 / (k + rank), k=60 (padrão da literatura).
+        K = 60
+        fused: dict[str, float] = {}
+        dense_info = {c["id"]: c for c in dense}
+        for rank, c in enumerate(dense):
+            fused[c["id"]] = fused.get(c["id"], 0.0) + 1.0 / (K + rank)
+        for rank, cid in enumerate(bm25_ranked_ids):
+            fused[cid] = fused.get(cid, 0.0) + 1.0 / (K + rank)
+
+        ordered_ids = sorted(fused, key=lambda cid: fused[cid], reverse=True)
+
+        # 4. Materializa os 'child' na ordem fundida (dados do ramo denso ou do BM25).
+        children: list[dict] = []
+        for cid in ordered_ids:
+            if cid in dense_info:
+                children.append(dense_info[cid])
+            elif cid in self._bm25_child_info:
+                content, metadata = self._bm25_child_info[cid]
+                children.append({
+                    "id": cid,
+                    "content": content,
+                    "metadata": metadata,
+                    "distance": 999.0,  # encontrado só pelo BM25 (sem distância densa)
+                })
+        return children
 
     def _raw_query(
         self, query: str, n_results: int, where: dict | None = None
@@ -321,3 +403,5 @@ class ChromaVectorStore:
             logger.info("Coleção redefinida com sucesso.")
         else:
             logger.info("A coleção já está vazia.")
+        # Invalida o índice léxico em cache.
+        self._bm25 = None

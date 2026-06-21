@@ -117,6 +117,56 @@ def test_vector_store_small_to_big_expansion(tmp_path: Path):
     assert len(raw) == 3
 
 
+def test_vector_store_hybrid_lexical_branch(tmp_path: Path):
+    # Setup — dois tópicos, cada um com 'parent' + 'child'
+    store = ChromaVectorStore(
+        persist_dir=tmp_path / "chroma",
+        collection_name="test_hybrid",
+        embedding_function=MockEmbeddingFunction()  # vetores constantes: denso é "cego"
+    )
+    p_enc = DocumentChunk(
+        id="p-enc", parent_document_id="d1", chunk_type="parent",
+        content="## Encapsulamento\n\nFronteira e regras de integridade.",
+        source_path="oop.md", heading_path=["OOP", "Encapsulamento"],
+    )
+    c_enc = DocumentChunk(
+        parent_document_id="d1", chunk_type="child", parent_id="p-enc",
+        content="## Encapsulamento\n\nEncapsulamento centraliza regras de integridade.",
+        source_path="oop.md", heading_path=["OOP", "Encapsulamento"],
+    )
+    p_dk = DocumentChunk(
+        id="p-dk", parent_document_id="d2", chunk_type="parent",
+        content="## Docker\n\nConteineres e imagens.",
+        source_path="infra.md", heading_path=["Infra", "Docker"],
+    )
+    c_dk = DocumentChunk(
+        parent_document_id="d2", chunk_type="child", parent_id="p-dk",
+        content="## Docker\n\nDocker empacota a aplicacao em conteineres.",
+        source_path="infra.md", heading_path=["Infra", "Docker"],
+    )
+    # Fragmentos de enchimento: BM25 precisa de corpus > 2 docs p/ IDF discriminante
+    fillers = [
+        DocumentChunk(
+            parent_document_id="d1", chunk_type="child", parent_id="p-enc",
+            content=f"Topico generico numero {i} sobre assunto aleatorio alfa beta.",
+            source_path="oop.md", heading_path=["OOP", "Encapsulamento"],
+        )
+        for i in range(6)
+    ]
+    store.add_chunks([p_enc, c_enc, p_dk, c_dk, *fillers])
+
+    # Ramo léxico (BM25) é determinístico: "docker" pontua mais o fragmento de Docker
+    store._ensure_bm25()
+    scores = store._bm25.get_scores(store._tokenize("docker conteineres"))
+    top_idx = max(range(len(store._bm25_child_ids)), key=lambda i: scores[i])
+    assert store._bm25_child_ids[top_idx] == c_dk.id
+
+    # Busca híbrida ponta-a-ponta devolve janelas 'parent' e inclui o tópico certo
+    results = store.similarity_search("docker", top_k=2)
+    assert all(r["metadata"]["chunk_type"] == "parent" for r in results)
+    assert "p-dk" in [r["id"] for r in results]
+
+
 def test_vector_store_reset(tmp_path: Path):
     # Setup
     persist_dir = tmp_path / "chroma"

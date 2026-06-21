@@ -92,6 +92,7 @@ socratic-assistant/
 | LLM            | Groq (`llama-3.3-70b-versatile`) (primário) / Gemini 2.5 Flash (fallback) |
 | Embeddings     | `gemini-embedding-001` (primário) / `all-MiniLM-L6-v2` (fallback local) |
 | Vector Store   | ChromaDB (persistente)              |
+| Recuperação    | Híbrida — densa (ChromaDB) + léxica (BM25/`rank-bm25`) com fusão RRF |
 | PKM Source     | Obsidian (Markdown com frontmatter YAML) |
 | API            | FastAPI                             |
 | Interface      | Streamlit (chat + telemetria)       |
@@ -141,8 +142,9 @@ docker compose up --build
   - [x] Parser Markdown com extração de backlinks e heading hierarchy
   - [x] Validação de segurança (PathValidator, YamlSafeLoader)
   - [x] Pipeline orquestrador com relatório
-- [x] Hierarchical Chunking (heading-based)
-- [x] Embedding e indexação em ChromaDB (Gemini + fallback local)
+- [x] Chunking hierárquico Small-to-Big (parent/child por heading)
+- [x] Embedding e indexação em ChromaDB (local padrão / Gemini selecionável via `EMBEDDING_PROVIDER`)
+- [x] Busca híbrida: densa (embeddings) + léxica (BM25) com fusão RRF sobre os child chunks, expandindo para a seção-pai
 - [x] Motor socrático (SocraticBrain + prompts CoT)
 - [x] API FastAPI (endpoint /query + healthcheck)
 - [x] Interface Streamlit (chat + telemetria RAG + expansor CoT)
