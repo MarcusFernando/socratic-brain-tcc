@@ -64,6 +64,59 @@ def test_vector_store_add_and_query(tmp_path: Path):
     assert res1["metadata"]["tags"] == "python, programming"
 
 
+def test_vector_store_small_to_big_expansion(tmp_path: Path):
+    # Setup — um 'parent' (janela ampla) e dois 'child' que apontam para ele
+    persist_dir = tmp_path / "chroma"
+    store = ChromaVectorStore(
+        persist_dir=persist_dir,
+        collection_name="test_s2b",
+        embedding_function=MockEmbeddingFunction()
+    )
+
+    parent = DocumentChunk(
+        id="parent-1",
+        parent_document_id="doc-1",
+        content="## Encapsulamento\n\nSeção inteira com todo o contexto da nota.",
+        source_path="oop.md",
+        heading_path=["OOP", "Encapsulamento"],
+        tags=["oop"],
+        chunk_type="parent",
+    )
+    child_a = DocumentChunk(
+        parent_document_id="doc-1",
+        content="## Encapsulamento\n\nFragmento pequeno A.",
+        source_path="oop.md",
+        heading_path=["OOP", "Encapsulamento"],
+        tags=["oop"],
+        chunk_type="child",
+        parent_id="parent-1",
+    )
+    child_b = DocumentChunk(
+        parent_document_id="doc-1",
+        content="## Encapsulamento\n\nFragmento pequeno B.",
+        source_path="oop.md",
+        heading_path=["OOP", "Encapsulamento"],
+        tags=["oop"],
+        chunk_type="child",
+        parent_id="parent-1",
+    )
+
+    store.add_chunks([parent, child_a, child_b])
+
+    # Execute — a busca deve recuperar pelos filhos e expandir para o pai
+    results = store.similarity_search("encapsulamento", top_k=2)
+
+    # Assert — retorna a janela ampla do 'parent', não o fragmento 'child'
+    assert len(results) == 1
+    assert results[0]["id"] == "parent-1"
+    assert results[0]["content"] == parent.content
+    assert results[0]["metadata"]["chunk_type"] == "parent"
+
+    # Modo clássico (sem expansão) deve devolver os próprios fragmentos buscados
+    raw = store.similarity_search("encapsulamento", top_k=3, expand_to_parent=False)
+    assert len(raw) == 3
+
+
 def test_vector_store_reset(tmp_path: Path):
     # Setup
     persist_dir = tmp_path / "chroma"

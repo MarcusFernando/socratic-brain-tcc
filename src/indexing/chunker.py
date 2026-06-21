@@ -66,6 +66,15 @@ class MarkdownChunker(BaseChunker):
     # Grupo 2: O título do cabeçalho
     _HEADING_PATTERN = re.compile(r"^(#{1,6})\s+(.+)$")
 
+    def __init__(self, child_max_chars: int = 350) -> None:
+        """
+        Args:
+            child_max_chars: Tamanho-alvo (em caracteres) dos fragmentos pequenos
+                ('child') gerados na estratégia Small-to-Big. A quebra respeita
+                limites de parágrafo, de modo que um bloco nunca é cortado ao meio.
+        """
+        self.child_max_chars = child_max_chars
+
     def chunk_document(self, document: Document) -> list[DocumentChunk]:
         """
         Executa o fatiamento baseado na hierarquia de cabeçalhos.
@@ -120,3 +129,88 @@ class MarkdownChunker(BaseChunker):
         create_chunk_from_buffer()
 
         return chunks
+
+    # ------------------------------------------------------------------
+    # Estratégia Small-to-Big (recuperação hierárquica)
+    # ------------------------------------------------------------------
+    def chunk_document_hierarchical(self, document: Document) -> list[DocumentChunk]:
+        """
+        Gera a estrutura Small-to-Big de um documento.
+
+        OBSERVAÇÃO DE AUDITORIA (TCC):
+            Para cada seção (delimitada por cabeçalho) são produzidos:
+            - 1 chunk 'parent': a janela ampla da seção inteira, marcada com
+              `chunk_type='parent'`. É o trecho efetivamente entregue ao LLM.
+            - N chunks 'child': fragmentos pequenos e semanticamente densos
+              (`chunk_type='child'`, com `parent_id` apontando para o pai),
+              usados apenas na busca vetorial para maximizar a precisão.
+
+            Na recuperação, o sistema busca pelos 'child' (precisão) e expande
+            para o conteúdo do 'parent' (contexto) — exatamente o ciclo
+            "recupera pequeno, entrega grande".
+        """
+        result: list[DocumentChunk] = []
+        for parent in self.chunk_document(document):
+            parent.chunk_type = "parent"
+            result.append(parent)
+            result.extend(self._build_children(parent))
+        return result
+
+    def chunk_documents_hierarchical(
+        self, documents: list[Document]
+    ) -> list[DocumentChunk]:
+        """Aplica o chunking Small-to-Big em lote."""
+        all_chunks: list[DocumentChunk] = []
+        for doc in documents:
+            all_chunks.extend(self.chunk_document_hierarchical(doc))
+        return all_chunks
+
+    def _build_children(self, parent: DocumentChunk) -> list[DocumentChunk]:
+        """
+        Fatia o conteúdo de um chunk 'parent' em fragmentos 'child' pequenos.
+
+        A quebra agrupa parágrafos consecutivos até atingir `child_max_chars`,
+        nunca dividindo um parágrafo ao meio. O cabeçalho da seção é mantido como
+        âncora semântica no topo de cada filho (mesma técnica do chunk clássico).
+        """
+        lines = parent.content.splitlines()
+
+        # Separa a âncora de cabeçalho (linha 1) do corpo, quando existir.
+        header_line = ""
+        body = parent.content
+        if lines and self._HEADING_PATTERN.match(lines[0]):
+            header_line = lines[0]
+            body = "\n".join(lines[1:]).strip()
+
+        # Blocos = parágrafos separados por linha em branco.
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if b.strip()]
+        if not blocks:
+            return []
+
+        # Agrupa blocos gulosamente respeitando o tamanho-alvo.
+        windows: list[str] = []
+        current = ""
+        for block in blocks:
+            if current and len(current) + len(block) + 2 > self.child_max_chars:
+                windows.append(current)
+                current = block
+            else:
+                current = f"{current}\n\n{block}" if current else block
+        if current:
+            windows.append(current)
+
+        children: list[DocumentChunk] = []
+        for window in windows:
+            child_content = f"{header_line}\n\n{window}" if header_line else window
+            children.append(
+                DocumentChunk(
+                    parent_document_id=parent.parent_document_id,
+                    content=child_content,
+                    source_path=parent.source_path,
+                    heading_path=list(parent.heading_path),
+                    tags=list(parent.tags),
+                    chunk_type="child",
+                    parent_id=parent.id,
+                )
+            )
+        return children

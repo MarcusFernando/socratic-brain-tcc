@@ -100,3 +100,44 @@ Conteúdo do primeiro cabeçalho.
     assert chunks[1].heading_path == ["Primeiro Heading"]
     assert "# Primeiro Heading" in chunks[1].content
     assert "Conteúdo do primeiro cabeçalho." in chunks[1].content
+
+
+def test_markdown_chunker_small_to_big():
+    # Setup
+    metadata = DocumentMetadata(
+        source_path="oop.md",
+        title="OOP",
+        tags=["oop"]
+    )
+    content = """# Tópico
+
+## Encapsulamento
+Primeiro parágrafo explicando o conceito com bastante texto de contexto aqui.
+
+Segundo parágrafo trazendo um exemplo prático e detalhado para forçar a quebra.
+"""
+    doc = Document(content=content, metadata=metadata)
+    # child_max_chars pequeno para garantir mais de um fragmento-filho
+    chunker = MarkdownChunker(child_max_chars=60)
+
+    # Execute
+    chunks = chunker.chunk_document_hierarchical(doc)
+
+    parents = [c for c in chunks if c.chunk_type == "parent"]
+    children = [c for c in chunks if c.chunk_type == "child"]
+
+    # Assert — estrutura Small-to-Big
+    assert len(parents) == 1                      # uma seção com corpo
+    assert len(children) >= 2                     # quebrada em vários filhos
+    parent = parents[0]
+
+    # O 'parent' carrega a janela ampla (seção inteira)
+    assert "Primeiro parágrafo" in parent.content
+    assert "Segundo parágrafo" in parent.content
+
+    # Cada 'child' aponta para o pai e mantém a âncora de cabeçalho
+    for child in children:
+        assert child.parent_id == parent.id
+        assert child.chunk_type == "child"
+        assert "## Encapsulamento" in child.content
+        assert child.heading_path == ["Tópico", "Encapsulamento"]

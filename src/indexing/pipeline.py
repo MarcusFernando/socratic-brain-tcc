@@ -74,11 +74,14 @@ class IndexingPipeline:
             )
             return 0, 0
 
-        # 2. Chunking
-        chunks = self._chunker.chunk_documents(documents)
+        # 2. Chunking hierárquico (Small-to-Big: gera chunks 'parent' + 'child')
+        chunks = self._chunker.chunk_documents_hierarchical(documents)
+        n_parents = sum(1 for c in chunks if c.chunk_type == "parent")
+        n_children = sum(1 for c in chunks if c.chunk_type == "child")
         logger.info(
-            "Fatiamento concluído | {} chunks gerados a partir de {} documentos.",
-            len(chunks), len(documents)
+            "Fatiamento Small-to-Big concluído | {} chunks ({} seções-pai + "
+            "{} fragmentos-filho) a partir de {} documentos.",
+            len(chunks), n_parents, n_children, len(documents)
         )
 
         # 3. Indexação

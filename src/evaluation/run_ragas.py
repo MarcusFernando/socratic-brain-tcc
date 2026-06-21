@@ -61,6 +61,10 @@ def run_evaluation():
         {
             "question": "O que a classe NoteLoader faz no Diagrama UML?",
             "ground_truth": "A classe NoteLoader possui o atributo path, e os métodos load_markdown e extract_frontmatter."
+        },
+        {
+            "question": "Se um produto nunca pode ter estoque negativo, qual vantagem do encapsulamento se aplica?",
+            "ground_truth": "Aplica-se a vantagem de centralizar regras de integridade: a regra de que o estoque não pode ser negativo é colocada dentro do próprio método de acesso (ex.: atualizarEstoque()), de modo que o encapsulamento barra qualquer operação que tente violá-la, em vez de exigir que cada módulo lembre da regra."
         }
     ]
     

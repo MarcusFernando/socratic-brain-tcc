@@ -101,7 +101,46 @@ class GeminiEmbeddingFunction(chromadb.EmbeddingFunction):
         return response["embedding"]
 
 
-def get_default_embedding_function() -> chromadb.EmbeddingFunction:
+def get_default_embedding_function(
+    provider: str | None = None,
+) -> chromadb.EmbeddingFunction:
+    """
+    Seleciona o provedor de embeddings de forma explícita e auditável.
+
+    OBSERVAÇÃO DE AUDITORIA (TCC):
+        A escolha segue a variável de ambiente EMBEDDING_PROVIDER
+        (ou o argumento `provider`), com os valores:
+        - "local" (padrão): `all-MiniLM-L6-v2`, 100% offline e sem custo de cota.
+          Foi o provedor usado na avaliação-piloto (Ragas), garantindo
+          reprodutibilidade sem dependência de rede.
+        - "gemini": `gemini-embedding-001` via API, com fallback automático para
+          o local caso a `GEMINI_API_KEY` esteja ausente ou a inicialização falhe.
+
+        IMPORTANTE: o mesmo provedor precisa ser usado na indexação e na consulta
+        (dimensões vetoriais distintas são incompatíveis). Trocar de provedor
+        exige reindexar o cofre.
+    """
+    provider = (provider or os.environ.get("EMBEDDING_PROVIDER", "local")).lower()
+
+    if provider == "gemini":
+        api_key = os.environ.get("GEMINI_API_KEY")
+        if api_key:
+            try:
+                ef = GeminiEmbeddingFunction(api_key=api_key)
+                logger.info("Provedor de embeddings selecionado: Gemini (primário).")
+                return ef
+            except Exception as exc:  # noqa: BLE001 — fail-safe para o fallback
+                logger.warning(
+                    "Falha ao inicializar embeddings Gemini ({}). "
+                    "Ativando fallback local.", exc
+                )
+        else:
+            logger.warning(
+                "EMBEDDING_PROVIDER=gemini, mas GEMINI_API_KEY ausente. "
+                "Ativando fallback local."
+            )
+
+    logger.info("Provedor de embeddings selecionado: Local (all-MiniLM-L6-v2).")
     return LocalEmbeddingFunction()
 
 
@@ -170,16 +209,43 @@ class ChromaVectorStore:
         )
         logger.info("✅ Indexação concluída com sucesso no ChromaDB.")
 
-    def similarity_search(self, query: str, top_k: int = 5) -> list[dict]:
+    def similarity_search(
+        self, query: str, top_k: int = 5, expand_to_parent: bool = True
+    ) -> list[dict]:
         """
-        Pesquisa chunks semanticamente similares à query informada.
+        Recupera os chunks mais relevantes para a consulta.
+
+        OBSERVAÇÃO DE AUDITORIA (TCC) — Estratégia Small-to-Big:
+            Quando `expand_to_parent=True` (padrão), a busca ocorre apenas sobre os
+            fragmentos pequenos (`chunk_type='child'`), maximizando a precisão; em
+            seguida, cada acerto é expandido para a janela ampla da sua seção-pai
+            (`chunk_type='parent'`), entregue ao LLM. Se a coleção não contiver
+            chunks hierárquicos (ex.: modo clássico/testes), o método recai
+            graciosamente para a busca semântica direta.
         """
+        if expand_to_parent:
+            children = self._raw_query(
+                query,
+                n_results=max(top_k * 4, top_k),
+                where={"chunk_type": "child"},
+            )
+            if children:
+                return self._expand_to_parents(children, top_k)
+
+        # Fallback: busca semântica direta (modo clássico ou sem chunks 'child').
+        return self._raw_query(query, n_results=top_k)
+
+    def _raw_query(
+        self, query: str, n_results: int, where: dict | None = None
+    ) -> list[dict]:
+        """Executa a query no ChromaDB e normaliza o formato de saída."""
         results = self._collection.query(
             query_texts=[query],
-            n_results=top_k,
+            n_results=n_results,
+            where=where,
         )
 
-        formatted_results = []
+        formatted_results: list[dict] = []
         if results and "ids" in results and results["ids"]:
             ids = results["ids"][0]
             documents = results["documents"][0]
@@ -199,6 +265,45 @@ class ChromaVectorStore:
                 })
 
         return formatted_results
+
+    def _expand_to_parents(self, children: list[dict], top_k: int) -> list[dict]:
+        """
+        Converte acertos de fragmentos pequenos ('child') nas janelas amplas das
+        seções-pai ('parent'), preservando a melhor distância e deduplicando pais.
+        """
+        # Ordem dos pais pela melhor (menor) distância de seus filhos.
+        ordered_parent_ids: list[str] = []
+        best_distance: dict[str, float] = {}
+        for child in children:
+            parent_id = child["metadata"].get("parent_id", "")
+            if not parent_id:
+                continue
+            if parent_id not in best_distance:
+                ordered_parent_ids.append(parent_id)
+                best_distance[parent_id] = child.get("distance", 999.0)
+
+        selected = ordered_parent_ids[:top_k]
+        if not selected:
+            return []
+
+        fetched = self._collection.get(ids=selected)
+        by_id = {
+            fetched["ids"][i]: (fetched["documents"][i], fetched["metadatas"][i])
+            for i in range(len(fetched.get("ids", [])))
+        }
+
+        results: list[dict] = []
+        for parent_id in selected:
+            if parent_id not in by_id:
+                continue
+            content, metadata = by_id[parent_id]
+            results.append({
+                "id": parent_id,
+                "content": content,
+                "metadata": metadata,
+                "distance": best_distance[parent_id],
+            })
+        return results
 
     def reset_collection(self) -> None:
         """

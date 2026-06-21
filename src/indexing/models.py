@@ -32,6 +32,19 @@ class DocumentChunk(BaseModel):
         ...,
         description="ID do documento pai (Document original)"
     )
+    chunk_type: str = Field(
+        default="section",
+        description=(
+            "Papel do chunk na estratégia Small-to-Big: "
+            "'parent' (janela ampla da seção, entregue ao LLM), "
+            "'child' (fragmento pequeno e denso, usado na busca) ou "
+            "'section' (chunk único, modo clássico sem expansão)."
+        )
+    )
+    parent_id: str | None = Field(
+        default=None,
+        description="ID do chunk-pai (apenas para chunks 'child' do Small-to-Big)"
+    )
     content: str = Field(
         ...,
         description="Conteúdo de texto contido neste fragmento específico"
@@ -62,6 +75,9 @@ class DocumentChunk(BaseModel):
         """
         metadata = {
             "parent_document_id": self.parent_document_id,
+            "chunk_type": self.chunk_type,
+            # ChromaDB não aceita None nos metadados; usamos string vazia.
+            "parent_id": self.parent_id or "",
             "source_path": self.source_path,
             "heading_path": " > ".join(self.heading_path),
             "tags": ", ".join(self.tags),
