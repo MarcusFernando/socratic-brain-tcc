@@ -25,6 +25,7 @@ unstructured>=0.14.0          # extração genérica de documentos
 fastapi>=0.111.0
 uvicorn[standard]>=0.29.0
 streamlit>=1.35.0             # UI de prototipagem
+pyvis>=0.3.2                  # grafo do cofre (visualização tipo Obsidian)
 
 # === Utilidades ===
 pydantic>=2.7.0

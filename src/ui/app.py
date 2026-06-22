@@ -1,7 +1,13 @@
 import os
+import sys
 import streamlit as st
+import streamlit.components.v1 as components
 import requests
 from dotenv import load_dotenv
+
+# Permite importar módulos irmãos (graph_view) quando rodado via `streamlit run`
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import graph_view
 
 # Carrega variáveis
 load_dotenv()
@@ -354,6 +360,17 @@ with st.sidebar:
                 <div style="font-size:0.8rem;">Aguardando primeira consulta...</div>
             </div>
             """, unsafe_allow_html=True)
+
+    # ─── Grafo do Cofre (wikilinks; notas recuperadas em destaque) ───
+    st.divider()
+    st.markdown("<span style='font-size:0.85rem; font-weight:600; color:#9CA3AF;'>🕸️ Grafo do Cofre</span>", unsafe_allow_html=True)
+    st.caption("As notas usadas na última consulta acendem em laranja.")
+    try:
+        _retrieved = [c["metadata"].get("source_path", "") for c in st.session_state.last_chunks]
+        _graph_html = graph_view.render_graph_html("data/raw", _retrieved, height=430)
+        components.html(_graph_html, height=450, scrolling=False)
+    except Exception as _e:
+        st.caption(f"(grafo indisponível: {_e})")
 
 
 # ─── HISTÓRICO DE CHAT ───────────────────────────────────────────
