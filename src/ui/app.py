@@ -1,7 +1,6 @@
 import os
 import sys
 import streamlit as st
-import streamlit.components.v1 as components
 import requests
 from dotenv import load_dotenv
 
@@ -216,6 +215,14 @@ st.markdown("""
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
     header[data-testid="stHeader"] {visibility: hidden;}
+    /* O header é ocultado acima, mas o botão de recolher/expandir a sidebar vive
+       nele — reexpomos só esses controles para a barra nunca ficar "presa". */
+    [data-testid="stSidebarCollapseButton"],
+    [data-testid="stExpandSidebarButton"],
+    [data-testid="collapsedControl"] {
+        visibility: visible !important;
+        opacity: 1 !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -365,12 +372,11 @@ with st.sidebar:
     st.divider()
     st.markdown("<span style='font-size:0.85rem; font-weight:600; color:#9CA3AF;'>🕸️ Grafo do Cofre</span>", unsafe_allow_html=True)
     st.caption("As notas usadas na última consulta acendem em laranja.")
+    _retrieved = [c["metadata"].get("source_path", "") for c in st.session_state.last_chunks]
     try:
-        _retrieved = [c["metadata"].get("source_path", "") for c in st.session_state.last_chunks]
-        _graph_html = graph_view.render_graph_html("data/raw", _retrieved, height=430)
-        components.html(_graph_html, height=450, scrolling=False)
-    except Exception as _e:
-        st.caption(f"(grafo indisponível: {_e})")
+        st.image(graph_view.render_graph_png("data/raw", _retrieved), use_container_width=True)
+    except Exception as _e2:
+        st.caption(f"(grafo indisponível: {_e2})")
 
 
 # ─── HISTÓRICO DE CHAT ───────────────────────────────────────────
