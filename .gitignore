@@ -38,3 +38,6 @@ desktop.ini
 *.onnx
 *.pkl
 chroma_db/
+
+# Ferramentas externas (projeto separado)
+.agent_kit/
