@@ -113,8 +113,14 @@ class SocraticBrain:
 
         # Fallback caso a LLM não use as tags estruturadas (Fail-Safe)
         if not response:
-            logger.warning("⚠️ LLM não utilizou a tag estruturada <response>. Utilizando retorno bruto.")
-            response = raw_output
+            logger.warning("⚠️ LLM não utilizou a tag estruturada <response>. Limpando o retorno bruto.")
+            # Remove o bloco de pensamento e tags soltas para o CoT não vazar na resposta.
+            cleaned = re.sub(r"<thinking>.*?</thinking>", "", raw_output, flags=re.DOTALL)
+            cleaned = re.sub(r"</?(thinking|response)>", "", cleaned).strip()
+            response = cleaned or raw_output
+
+        # Blindagem final: nenhuma tag estrutural deve aparecer na resposta exibida.
+        response = re.sub(r"</?(thinking|response)>", "", response).strip()
 
         # Exibir no log o pensamento para fins de telemetria e depuração
         if thinking:
@@ -184,9 +190,21 @@ class SocraticBrain:
             raise ValueError(f"LLM Provider '{self.provider}' não é suportado pelo Cérebro Socrático.")
 
     def _extract_tag(self, text: str, tag_name: str) -> str:
-        """Extrai o conteúdo de uma tag XML/HTML simples."""
-        pattern = f"<{tag_name}>(.*?)</{tag_name}>"
-        match = re.search(pattern, text, re.DOTALL)
+        """
+        Extrai o conteúdo de uma tag XML/HTML simples, tolerando malformação.
+
+        Robustez (TCC): LLMs às vezes omitem a tag de fechamento. Tentamos primeiro
+        o bloco completo <tag>...</tag>; se não houver fechamento, capturamos da tag
+        de abertura até o fim do texto — evitando que a saída crua vaze para a UI.
+        """
+        # 1) Bloco completo <tag>...</tag>
+        match = re.search(f"<{tag_name}>(.*?)</{tag_name}>", text, re.DOTALL)
         if match:
             return match.group(1).strip()
+        # 2) Abertura sem fechamento → captura até o fim
+        match = re.search(f"<{tag_name}>(.*)", text, re.DOTALL)
+        if match:
+            # Remove um eventual bloco de outra tag que tenha vindo junto.
+            content = re.sub(r"<(thinking|response)>.*", "", match.group(1), flags=re.DOTALL)
+            return content.strip() or match.group(1).strip()
         return ""
