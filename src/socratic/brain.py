@@ -22,11 +22,42 @@ from __future__ import annotations
 
 import os
 import re
+import json
 from loguru import logger
 import chromadb
 
 from src.indexing.vector_store import ChromaVectorStore
-from src.socratic.prompts import SOCRATIC_SYSTEM_PROMPT, SOCRATIC_USER_TEMPLATE
+from src.socratic.prompts import (
+    SOCRATIC_SYSTEM_PROMPT,
+    SOCRATIC_USER_TEMPLATE,
+    SOCRATIC_SYSTEM_PROMPT_TOOLS,
+    SOCRATIC_USER_TEMPLATE_TOOLS,
+)
+
+
+# Esquema da ferramenta de recuperação exposta ao LLM (interface retrieve(query)).
+# Mesmo contrato pretendido para reuso no ECO (vault_search v2): query -> {match, contexto}.
+BUSCAR_NOTAS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "buscar_notas",
+        "description": (
+            "Recupera trechos relevantes das notas pessoais do usuário (cofre) por "
+            "busca híbrida (semântica + léxica BM25) com expansão Small-to-Big. "
+            "Use para ancorar a pergunta socrática em evidências reais das notas."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Termo, conceito ou pergunta para buscar nas notas.",
+                }
+            },
+            "required": ["query"],
+        },
+    },
+}
 
 
 class SocraticBrain:
@@ -59,74 +90,164 @@ class SocraticBrain:
 
     def query(self, user_query: str, history: str = "") -> tuple[str, str, list[dict]]:
         """
-        Executa a busca RAG e o Loop Socrático.
+        Executa o Loop Socrático.
+
+        OBSERVAÇÃO DE AUDITORIA (TCC):
+            Para provedores compatíveis com OpenAI (Groq, OpenAI, Ollama) a recuperação
+            é feita por TOOL CALLING — o modelo decide QUANDO chamar `buscar_notas`
+            (lazy retrieval / retrieve-on-demand), economizando tokens. Para o Gemini,
+            mantém-se a recuperação eager (fallback).
 
         Returns:
-            Tupla (conteúdo_thinking, conteúdo_response, chunks_recuperados)
+            Tupla (thinking, response, chunks_recuperados)
         """
-        # 1. Recuperar contexto do banco vetorial
-        chunks = self.vector_store.similarity_search(user_query, top_k=self.top_k)
-
-        # Tracing de Observabilidade (Executando a árvore de telemetria local)
         logger.info("🔭 TELEMETRIA RAG | Consulta do Usuário: '{}'", user_query)
-        logger.info("🗄️ Documentos recuperados do ChromaDB (Top-{}):", len(chunks))
-        
-        for idx, chunk in enumerate(chunks, 1):
-            source = chunk["metadata"].get("source_path", "unknown")
-            headings = chunk["metadata"].get("heading_path", "Sem Cabeçalho")
-            distance = chunk.get("distance", 999.0)
-            logger.info(
-                "   [{}] Fonte: {} | Caminho: {} | Distância/Score: {:.4f}",
-                idx, source, headings, distance
-            )
+        if self.provider in ("groq", "openai", "ollama"):
+            return self._query_with_tools(user_query, history)
+        return self._query_eager(user_query, history)
 
-        # Formata o contexto das notas para o prompt
-        formatted_context_list = []
+    def _query_with_tools(self, user_query: str, history: str) -> tuple[str, str, list[dict]]:
+        """Loop socrático com recuperação SOB DEMANDA via tool calling."""
+        from openai import OpenAI
+
+        api_key, base_url = self._openai_credentials()
+        client = OpenAI(api_key=api_key, base_url=base_url)
+
+        messages: list[dict] = [
+            {"role": "system", "content": SOCRATIC_SYSTEM_PROMPT_TOOLS},
+            {"role": "user",
+             "content": SOCRATIC_USER_TEMPLATE_TOOLS.format(history=history, query=user_query)},
+        ]
+        retrieved: list[dict] = []
+        raw_output = ""
+
+        logger.info("🧠 Raciocínio socrático com tool calling ({}/{})...", self.provider, self.model)
+        for _ in range(3):  # no máximo 3 rodadas de recuperação
+            completion = client.chat.completions.create(
+                model=self.model, messages=messages,
+                tools=[BUSCAR_NOTAS_TOOL], tool_choice="auto",
+                temperature=self.temperature,
+            )
+            msg = completion.choices[0].message
+            if not msg.tool_calls:
+                raw_output = msg.content or ""
+                break
+
+            messages.append({
+                "role": "assistant",
+                "content": msg.content or "",
+                "tool_calls": [
+                    {"id": tc.id, "type": "function",
+                     "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
+                    for tc in msg.tool_calls
+                ],
+            })
+            for tc in msg.tool_calls:
+                try:
+                    args = json.loads(tc.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                q = args.get("query") or user_query
+                logger.info("🛠️ buscar_notas(query='{}')", q)
+                chunks = self.vector_store.similarity_search(q, top_k=self.top_k)
+                retrieved.extend(chunks)
+                self._log_chunks(chunks)
+                messages.append({
+                    "role": "tool", "tool_call_id": tc.id, "name": "buscar_notas",
+                    "content": self._format_context(chunks),
+                })
+        else:
+            logger.warning("Limite de rodadas de ferramenta atingido; forçando resposta final.")
+            completion = client.chat.completions.create(
+                model=self.model, messages=messages, temperature=self.temperature)
+            raw_output = completion.choices[0].message.content or ""
+
+        thinking, response = self._split_output(raw_output)
+        if thinking:
+            logger.info("🔭 TELEMETRIA LLM | Pensamento Investigativo (CoT):\n{}", thinking)
+        return thinking, response, self._dedup_chunks(retrieved)
+
+    def _query_eager(self, user_query: str, history: str) -> tuple[str, str, list[dict]]:
+        """Loop socrático com recuperação eager (usado pelo provedor Gemini)."""
+        chunks = self.vector_store.similarity_search(user_query, top_k=self.top_k)
+        self._log_chunks(chunks)
+
+        user_prompt = SOCRATIC_USER_TEMPLATE.format(
+            context=self._format_context(chunks), history=history, query=user_query)
+
+        logger.info("🧠 Solicitando raciocínio socrático ({}/{})...", self.provider, self.model)
+        raw_output = self._call_llm(SOCRATIC_SYSTEM_PROMPT, user_prompt)
+
+        thinking, response = self._split_output(raw_output)
+        if thinking:
+            logger.info("🔭 TELEMETRIA LLM | Pensamento Investigativo (CoT):\n{}", thinking)
+        return thinking, response, chunks
+
+    # ── Helpers ──────────────────────────────────────────────────────
+    def _openai_credentials(self) -> tuple[str, str | None]:
+        """Resolve api_key e base_url para provedores compatíveis com OpenAI."""
+        if self.provider == "groq":
+            key = os.environ.get("GROQ_API_KEY")
+            if not key:
+                raise ValueError("GROQ_API_KEY não encontrada nas variáveis de ambiente.")
+            return key, "https://api.groq.com/openai/v1"
+        if self.provider == "openai":
+            key = os.environ.get("OPENAI_API_KEY")
+            if not key:
+                raise ValueError("OPENAI_API_KEY não encontrada nas variáveis de ambiente.")
+            return key, None
+        if self.provider == "ollama":
+            return "ollama", os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        raise ValueError(f"Provider '{self.provider}' não suportado para tool calling.")
+
+    def _format_context(self, chunks: list[dict]) -> str:
+        """Formata os chunks recuperados como contexto textual para o LLM."""
+        if not chunks:
+            return "Nenhum contexto relevante encontrado no banco vetorial."
+        parts = []
         for idx, chunk in enumerate(chunks, 1):
-            source = chunk["metadata"].get("source_path", "unknown")
-            headings = chunk["metadata"].get("heading_path", "Sem Cabeçalho")
-            tags = chunk["metadata"].get("tags", "")
-            formatted_context_list.append(
-                f"Documento [{idx}]: {source}\n"
-                f"Caminho: {headings}\n"
-                f"Tags: {tags}\n"
+            md = chunk["metadata"]
+            parts.append(
+                f"Documento [{idx}]: {md.get('source_path', 'unknown')}\n"
+                f"Caminho: {md.get('heading_path', 'Sem Cabeçalho')}\n"
+                f"Tags: {md.get('tags', '')}\n"
                 f"Conteúdo:\n{chunk['content']}\n"
                 f"--------------------------------------------------"
             )
-        context_str = "\n".join(formatted_context_list) or "Nenhum contexto relevante encontrado no seu banco vetorial."
+        return "\n".join(parts)
 
-        # 2. Montar prompt otimizado para Prompt Caching (KV Cache)
-        # O system prompt estático vai no topo da chamada e o user template dinâmico vai no final.
-        user_prompt = SOCRATIC_USER_TEMPLATE.format(
-            context=context_str,
-            history=history,
-            query=user_query
-        )
+    def _log_chunks(self, chunks: list[dict]) -> None:
+        logger.info("🗄️ Documentos recuperados (Top-{}):", len(chunks))
+        for idx, chunk in enumerate(chunks, 1):
+            md = chunk["metadata"]
+            logger.info("   [{}] Fonte: {} | Caminho: {} | Distância: {:.4f}",
+                        idx, md.get("source_path", "unknown"),
+                        md.get("heading_path", "Sem Cabeçalho"), chunk.get("distance", 999.0))
 
-        # 3. Invocar a LLM correspondente
-        logger.info("🧠 Solicitando raciocínio socrático da LLM ({}/{})...", self.provider, self.model)
-        raw_output = self._call_llm(SOCRATIC_SYSTEM_PROMPT, user_prompt)
-
-        # 4. Dividir pensamento e resposta (Tags <thinking> e <response>)
+    def _split_output(self, raw_output: str) -> tuple[str, str]:
+        """Extrai <thinking>/<response> de forma robusta, sem vazar tags na resposta."""
         thinking = self._extract_tag(raw_output, "thinking")
         response = self._extract_tag(raw_output, "response")
-
-        # Fallback caso a LLM não use as tags estruturadas (Fail-Safe)
         if not response:
-            logger.warning("⚠️ LLM não utilizou a tag estruturada <response>. Limpando o retorno bruto.")
-            # Remove o bloco de pensamento e tags soltas para o CoT não vazar na resposta.
+            logger.warning("⚠️ LLM não utilizou a tag <response>. Limpando o retorno bruto.")
             cleaned = re.sub(r"<thinking>.*?</thinking>", "", raw_output, flags=re.DOTALL)
             cleaned = re.sub(r"</?(thinking|response)>", "", cleaned).strip()
             response = cleaned or raw_output
-
-        # Blindagem final: nenhuma tag estrutural deve aparecer na resposta exibida.
         response = re.sub(r"</?(thinking|response)>", "", response).strip()
+        return thinking, response
 
-        # Exibir no log o pensamento para fins de telemetria e depuração
-        if thinking:
-            logger.info("🔭 TELEMETRIA LLM | Pensamento Investigativo (CoT):\n{}", thinking)
-
-        return thinking, response, chunks
+    @staticmethod
+    def _dedup_chunks(chunks: list[dict]) -> list[dict]:
+        """Remove chunks duplicados (mesmo id) preservando a ordem de chegada."""
+        seen: set = set()
+        out: list[dict] = []
+        for c in chunks:
+            cid = c.get("id")
+            if cid in seen:
+                continue
+            seen.add(cid)
+            out.append(c)
+        return out
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> str:
         """

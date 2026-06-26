@@ -63,3 +63,35 @@ HISTÓRICO DO DIÁLOGO:
 AFIRMAÇÃO / PERGUNTA DO USUÁRIO:
 "{query}"
 """
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TOOL CALLING — Recuperação sob demanda (lazy retrieval)
+# ─────────────────────────────────────────────────────────────────────────────
+# OBSERVAÇÃO DE AUDITORIA (TCC): em vez de injetar o contexto sempre (eager), o
+# modelo decide QUANDO recuperar, chamando a ferramenta buscar_notas. Reduz o
+# desperdício de tokens e materializa o "retrieve-on-demand" descrito no artigo.
+
+SOCRATIC_TOOLS_INSTRUCTION = """
+
+FERRAMENTA DISPONÍVEL — RECUPERAÇÃO SOB DEMANDA (lazy retrieval):
+Você tem acesso à ferramenta `buscar_notas(query)`, que recupera trechos das notas
+pessoais do usuário por busca híbrida (semântica + léxica) com expansão Small-to-Big.
+- SEMPRE que a fala do usuário envolver um conceito, afirmação ou dúvida sobre o
+  conhecimento dele, CHAME `buscar_notas` ANTES de responder, para ancorar a pergunta
+  socrática nas notas reais. Recupere apenas o necessário (pode chamar mais de uma vez).
+- Para saudações ou conversa trivial, não é necessário buscar.
+- Só produza a resposta final (com as tags <thinking> e <response>) DEPOIS de ter o
+  contexto necessário das notas recuperadas.
+"""
+
+SOCRATIC_SYSTEM_PROMPT_TOOLS = SOCRATIC_SYSTEM_PROMPT + SOCRATIC_TOOLS_INSTRUCTION
+
+SOCRATIC_USER_TEMPLATE_TOOLS = """HISTÓRICO DO DIÁLOGO:
+--------------------------------------------------
+{history}
+--------------------------------------------------
+
+AFIRMAÇÃO / PERGUNTA DO USUÁRIO:
+"{query}"
+"""

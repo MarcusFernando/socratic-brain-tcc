@@ -80,13 +80,15 @@ def test_socratic_brain_fallback_no_tags(tmp_path: Path):
         embedding_function=mock_ef
     )
     
+    # Gemini usa o caminho eager (com _call_llm), onde testamos o fallback de tags.
+    # (O caminho de tool calling do Groq/OpenAI é validado em testes de integração ao vivo.)
     brain = SocraticBrain(
         vector_store=store,
-        provider="groq",
-        model="llama-3.1-8b-instant",
+        provider="gemini",
+        model="gemini-1.5-flash",
         top_k=1
     )
-    
+
     # Mock LLM response that forgets the <response> tags
     raw_response = "Resposta bruta sem tags socráticas formatadas."
     brain._call_llm = MagicMock(return_value=raw_response)
