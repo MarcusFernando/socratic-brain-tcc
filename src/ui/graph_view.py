@@ -122,3 +122,61 @@ def render_graph_png(vault_dir: str, retrieved_sources: list[str],
     plt.close(fig)
     buf.seek(0)
     return buf.getvalue()
+
+
+def render_graph_html(vault_dir: str, retrieved_sources: list[str], height: int = 450) -> str:
+    """
+    HTML do grafo INTERATIVO (pyvis/vis.js, com física = "caminho percorrido"
+    animado). vis.js é embutido inline (offline). Usado na ÁREA PRINCIPAL via
+    st.components.v1.html — componentes quebram a st.sidebar no Streamlit atual.
+    Notas recuperadas em destaque (laranja).
+    """
+    from pyvis.network import Network
+
+    nodes, edges, file_set = build_vault_graph(vault_dir)
+    retrieved = {Path(s).stem.lower() for s in (retrieved_sources or [])}
+
+    net = Network(
+        height=f"{height}px", width="100%", bgcolor="#0E1117",
+        font_color="#E5E7EB", directed=False, cdn_resources="in_line",
+    )
+    net.barnes_hut(gravity=-5500, central_gravity=0.3, spring_length=110, spring_strength=0.04)
+
+    for low, disp in nodes:
+        if low in retrieved:
+            color, size = "#F59E0B", 26
+        elif low in file_set:
+            color, size = "#60A5FA", 15
+        else:
+            color, size = "#4B5563", 9
+        net.add_node(low, label=disp, color=color, size=size)
+
+    seen: set[tuple[str, str]] = set()
+    for a, b in edges:
+        if a == b:
+            continue
+        key = (a, b) if a < b else (b, a)
+        if key in seen:
+            continue
+        seen.add(key)
+        hot = a in retrieved or b in retrieved
+        net.add_edge(a, b, color="#F59E0B" if hot else "#374151", width=2 if hot else 1)
+
+    try:
+        html = net.generate_html(notebook=False)
+    except Exception:
+        import os
+        import tempfile
+        tmp = os.path.join(tempfile.gettempdir(), "vault_graph.html")
+        net.write_html(tmp, notebook=False, open_browser=False)
+        html = Path(tmp).read_text(encoding="utf-8")
+
+    # pyvis deixa o body/card branco por padrão — força o fundo escuro do tema.
+    dark = ("<style>html,body{background:#0E1117!important;margin:0;padding:0;}"
+            "#mynetwork,.card,.container-fluid{background:#0E1117!important;"
+            "border:none!important;box-shadow:none!important;}</style>")
+    if "</head>" in html:
+        html = html.replace("</head>", dark + "</head>", 1)
+    else:
+        html = dark + html
+    return html

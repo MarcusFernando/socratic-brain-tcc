@@ -1,6 +1,7 @@
 import os
 import sys
 import streamlit as st
+import streamlit.components.v1 as components
 import requests
 from dotenv import load_dotenv
 
@@ -368,15 +369,18 @@ with st.sidebar:
             </div>
             """, unsafe_allow_html=True)
 
-    # ─── Grafo do Cofre (wikilinks; notas recuperadas em destaque) ───
-    st.divider()
-    st.markdown("<span style='font-size:0.85rem; font-weight:600; color:#9CA3AF;'>🕸️ Grafo do Cofre</span>", unsafe_allow_html=True)
-    st.caption("As notas usadas na última consulta acendem em laranja.")
-    _retrieved = [c["metadata"].get("source_path", "") for c in st.session_state.last_chunks]
+# ─── GRAFO DO CONHECIMENTO (interativo — área principal) ──────────
+with st.expander("🕸️ Grafo do Conhecimento — caminho percorrido nas notas", expanded=False):
+    st.caption("As notas usadas na última consulta acendem em laranja. Arraste os nós para explorar.")
+    _g_sources = [c["metadata"].get("source_path", "") for c in st.session_state.last_chunks]
     try:
-        st.image(graph_view.render_graph_png("data/raw", _retrieved), use_container_width=True)
-    except Exception as _e2:
-        st.caption(f"(grafo indisponível: {_e2})")
+        components.html(graph_view.render_graph_html("data/raw", _g_sources, height=450),
+                        height=480, scrolling=False)
+    except Exception:
+        try:
+            st.image(graph_view.render_graph_png("data/raw", _g_sources), use_container_width=True)
+        except Exception as _ge2:
+            st.caption(f"(grafo indisponível: {_ge2})")
 
 
 # ─── HISTÓRICO DE CHAT ───────────────────────────────────────────

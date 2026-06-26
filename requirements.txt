@@ -27,6 +27,7 @@ uvicorn[standard]>=0.29.0
 streamlit>=1.35.0             # UI de prototipagem
 matplotlib>=3.8.0            # grafo do cofre (render estático) e gráficos Ragas
 networkx>=3.2                 # layout do grafo de wikilinks do cofre
+pyvis>=0.3.2                  # grafo interativo do cofre (vis.js, área principal)
 
 # === Utilidades ===
 pydantic>=2.7.0
