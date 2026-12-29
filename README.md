@@ -1,5 +1,7 @@
 # Assistente Socrático com RAG — TCC
 
+[![testes](https://github.com/MarcusFernando/socratic-brain-tcc/actions/workflows/testes.yml/badge.svg?branch=main)](https://github.com/MarcusFernando/socratic-brain-tcc/actions/workflows/testes.yml)
+
 > **Título:** Arquitetura de um Assistente Socrático Baseado em RAG para Otimização de Sistemas de Gestão de Conhecimento Pessoal
 
 ## Visão Geral
